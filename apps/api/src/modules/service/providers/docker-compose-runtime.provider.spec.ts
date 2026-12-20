@@ -1,6 +1,7 @@
 import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import type { Environment, InstallationPlan, InstalledService, ServiceDefinition } from '@kiban/core';
 import type { TlsSettingsProvider } from '../../proxy/domain/tls-settings-provider';
@@ -132,6 +133,26 @@ class FakeWebHealthChecker implements WebHealthChecker {
 const installed = (runtime: Readonly<Record<string, unknown>>): InstalledService => ({ id: 'installed-1', environmentId: 'env-1', serviceId: 'mongo-express', name: 'Mongo Express', status: 'running', configuration: {}, runtime, createdAt: new Date(), updatedAt: new Date() });
 
 describe('DockerComposeRuntimeProvider', () => {
+  it('passes literal multiline custom values to the workload without touching catalog variables or volumes', async () => {
+    const root = join(await mkdtemp(join(tmpdir(), 'kiban-compose-runtime-')), 'services');
+    const runner = new FakeRunner();
+    const provider = DockerComposeRuntimeProvider.withRunner(runner, root, new FakePortAllocator(), new FakeWebHealthChecker(true));
+    const first = await provider.install(plan);
+    const service = installed(first.runtime ?? {});
+    const customVariables = [{ name: 'BASE_URL', value: 'https://example.test/$PATH\n${TOKEN}', comment: 'Public URL', valueType: 'multiline' as const }];
+    expect((await provider.redeploy(service, { ...plan, customVariables })).status).toBe('running');
+    const composeFile = join(root, 'env-1-mongo-express', 'compose.yaml');
+    const compose = parse(await readFile(composeFile, 'utf8'));
+    expect(compose.services['mongo-express'].environment).toEqual({
+      BASE_URL: 'https://example.test/$$PATH\n$${TOKEN}',
+      ME_CONFIG_MONGODB_URL: '${KIBAN_MONGOEXPRESS_MONGODB_URL:-mongodb://admin:kiban@mongo:27017/}'
+    });
+    expect(await readFile(join(root, 'env-1-mongo-express', '.env'), 'utf8')).not.toContain('BASE_URL');
+    expect(runner.calls.some((call) => call.args.includes('down'))).toBe(false);
+    await provider.redeploy(service, { ...plan, customVariables: [] });
+    expect(await readFile(composeFile, 'utf8')).not.toContain('BASE_URL');
+  });
+
   it('uses persisted TLS settings when generating the shared proxy', async () => {
     const root = join(await mkdtemp(join(tmpdir(), 'kiban-compose-runtime-')), 'services');
     const tlsSettingsProvider: TlsSettingsProvider = { getTlsSettings: async () => ({ acmeEmail: 'ops@example.com', useStaging: true }) };

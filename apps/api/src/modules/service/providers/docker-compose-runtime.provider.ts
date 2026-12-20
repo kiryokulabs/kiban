@@ -330,7 +330,7 @@ export class DockerComposeRuntimeProvider implements RuntimeProvider {
     const baseRuntime = { ...(service.runtime ?? {}), provider: 'docker-compose', projectName, workingDirectory: workspace, composeFile, envFile, networkName, sharedNetworkName: SHARED_REVERSE_PROXY_NETWORK, publicEndpoints: plan.publicEndpoints ?? [] };
     try {
       await this.ensureReverseProxy();
-      let generatedComposeYaml = this.composeYamlForRuntime(plan.serviceDefinition.composeYaml, networkName, plan.publicEndpoints ?? []);
+      let generatedComposeYaml = this.composeYamlForRuntime(plan.serviceDefinition.composeYaml, networkName, plan.publicEndpoints ?? [], plan.customVariables);
       generatedComposeYaml = await this.materializeGeneratedBindFiles(workspace, generatedComposeYaml);
       let variables = await this.variablesWithAvailableHostPorts(generatedComposeYaml, this.variablesWithPublicEndpoints(plan.variables, plan.publicEndpoints ?? [], plan.serviceDefinition.id));
       await this.ensureNetwork(workspace, networkName);
@@ -621,10 +621,25 @@ export class DockerComposeRuntimeProvider implements RuntimeProvider {
     return stringify(document);
   }
 
-  private composeYamlForRuntime(composeYaml: string, environmentNetworkName: string, publicEndpoints: readonly RuntimePublicEndpoint[]): string {
+  private composeYamlForRuntime(composeYaml: string, environmentNetworkName: string, publicEndpoints: readonly RuntimePublicEndpoint[], customVariables?: InstallationPlan['customVariables']): string {
     const document = this.composeDocument(composeYaml);
     const services = this.recordValue(document['services']);
     if (services) {
+      if (customVariables?.length) {
+        // Compose expands dollars even in YAML strings. Keep user-entered values literal.
+        const entries = customVariables.map(({ name, value }) => [name, value.replaceAll('$', () => '$$')] as const);
+        for (const rawService of Object.values(services)) {
+          const service = this.recordValue(rawService);
+          if (!service) continue;
+          const current = service['environment'];
+          if (Array.isArray(current)) {
+            const names = new Set(current.map((entry) => String(entry).split('=')[0]));
+            service['environment'] = [...current, ...entries.filter(([name]) => !names.has(name)).map(([name, value]) => `${name}=${value}`)];
+          } else {
+            service['environment'] = { ...Object.fromEntries(entries), ...this.recordValue(current) };
+          }
+        }
+      }
       for (const endpoint of publicEndpoints) {
         const service = this.recordValue(services[endpoint.service]);
         if (!service) continue;
