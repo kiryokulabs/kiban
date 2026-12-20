@@ -1,7 +1,7 @@
 import type { ServiceDefinition } from '../../domain/catalog/service-definition.js';
 import type { Environment } from '../../domain/projects/project.js';
 import { ProjectNotFoundError, ProjectValidationError } from '../../domain/projects/project-errors.js';
-import type { InstallServiceInput, InstalledService, InstalledServiceStatus } from '../../domain/services/installed-service.js';
+import type { InstallServiceInput, InstalledService, InstalledServiceStatus, ServiceVariable } from '../../domain/services/installed-service.js';
 import type { CatalogRepository } from '../interfaces/catalog-repository.js';
 import { parseRuntimePublicEndpoints, type InstallationPlan, type InstalledServiceRepository, type RuntimeProvider, type RuntimePublicEndpoint } from '../interfaces/installed-service-repository.js';
 import type { EnvironmentRepository } from '../interfaces/project-repository.js';
@@ -80,20 +80,82 @@ export class InstalledServiceManager {
   /** Updates configuration and redeploys runtime resources without deleting persistent data. */
   public async updateConfiguration(id: string, configuration: Readonly<Record<string, unknown>>): Promise<InstalledService> {
     const service = await this.get(id);
-    const environment = await this.environments.findById(service.environmentId);
-    if (!environment) {
-      throw new ProjectNotFoundError();
-    }
-    const serviceDefinition = await this.validateServiceDefinition(service.serviceId);
-    this.validateConfiguration(serviceDefinition, configuration);
-    const publicEndpoints = parseRuntimePublicEndpoints(service.runtime);
-    const result = await this.runtime.redeploy(service, this.createInstallationPlan(environment, serviceDefinition, configuration, publicEndpoints.length > 0 ? publicEndpoints : undefined));
+    const result = await this.redeploy(service, configuration, service.customVariables);
     const status = result.status === 'running' ? 'running' : 'failed';
     const updated = await this.installedServices.updateConfiguration(id, configuration, status, result.runtime ?? null);
     if (!updated) {
       throw new ProjectNotFoundError();
     }
     return updated;
+  }
+
+  /** Saves validated custom variables without deploying the service. */
+  public async saveVariables(id: string, input: unknown): Promise<InstalledService> {
+    const service = await this.get(id);
+    const definition = await this.validateServiceDefinition(service.serviceId);
+    const variables = this.validateVariables(input, service, definition);
+    const updated = await this.installedServices.saveVariables(id, variables);
+    if (!updated) throw new ProjectNotFoundError();
+    return updated;
+  }
+
+  /** Redeploys one installed service using only its saved pending variables. */
+  public async applyVariables(id: string): Promise<InstalledService> {
+    const service = await this.get(id);
+    if (!service.pendingVariables) throw new ProjectValidationError('There are no saved variable changes to apply.');
+    const definition = await this.validateServiceDefinition(service.serviceId);
+    const variables = this.validateVariables(service.pendingVariables, service, definition);
+    const result = await this.redeploy(service, service.configuration, variables, definition);
+    if (result.status !== 'running') return this.updateStatus(id, 'failed', result.runtime);
+    const updated = await this.installedServices.updateVariables(id, variables, 'running', result.runtime ?? null);
+    if (!updated) throw new ProjectNotFoundError();
+    return updated;
+  }
+
+  private async redeploy(
+    service: InstalledService,
+    configuration: Readonly<Record<string, unknown>>,
+    customVariables?: readonly ServiceVariable[],
+    definition?: ServiceDefinition
+  ) {
+    const environment = await this.environments.findById(service.environmentId);
+    if (!environment) throw new ProjectNotFoundError();
+    const serviceDefinition = definition ?? await this.validateServiceDefinition(service.serviceId);
+    this.validateConfiguration(serviceDefinition, configuration);
+    const publicEndpoints = parseRuntimePublicEndpoints(service.runtime);
+    const plan = this.createInstallationPlan(environment, serviceDefinition, configuration, publicEndpoints);
+    return this.runtime.redeploy(service, customVariables ? { ...plan, customVariables } : plan);
+  }
+
+  private validateVariables(input: unknown, service: InstalledService, definition: ServiceDefinition): readonly ServiceVariable[] {
+    if (!Array.isArray(input) || input.length > 100) {
+      throw new ProjectValidationError('Expected a list of up to 100 variables.');
+    }
+    const managed = new Set([
+      ...Object.keys(service.configuration),
+      ...Object.keys(definition.schema['properties'] ?? {}),
+      ...definition.runtime.services.flatMap((component) => component.environment.map((entry) => entry.key))
+    ]);
+    const names = new Set<string>();
+    return input.map((item: unknown) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) throw new ProjectValidationError('Invalid variable.');
+      const record = item as Readonly<Record<string, unknown>>;
+      const { name, value, comment, valueType } = record;
+      if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name) || name === '__proto__') {
+        throw new ProjectValidationError('Variable names must start with a letter or underscore and contain only letters, numbers or underscores.');
+      }
+      if (managed.has(name) || /^(KIBAN_|SERVICE_URL_|SERVICE_FQDN_)/.test(name)) {
+        throw new ProjectValidationError(`${name} is already managed by the service or Kiban.`);
+      }
+      if (names.has(name)) throw new ProjectValidationError(`Duplicate variable: ${name}.`);
+      if (Object.keys(record).length !== 4 || (valueType !== 'single-line' && valueType !== 'multiline') ||
+          typeof comment !== 'string' || comment.length > 500 || typeof value !== 'string' || value.length > 16384 ||
+          value.includes('\0') || (valueType === 'single-line' && /[\r\n]/.test(value))) {
+        throw new ProjectValidationError(`Invalid value, comment or value type for ${name}.`);
+      }
+      names.add(name);
+      return { name, value, comment, valueType };
+    });
   }
 
   /** Redeploys runtime resources using the current configuration without deleting persistent data. */

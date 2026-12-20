@@ -1,11 +1,12 @@
 import type { ServiceDefinition } from '../../domain/catalog/service-definition.js';
 import type { Environment } from '../../domain/projects/project.js';
-import type { InstalledService, InstalledServiceStatus } from '../../domain/services/installed-service.js';
+import type { InstalledService, InstalledServiceStatus, ServiceVariable } from '../../domain/services/installed-service.js';
 
 export interface InstallationPlan {
   readonly serviceDefinition: ServiceDefinition;
   readonly environment: Environment;
   readonly variables: Readonly<Record<string, unknown>>;
+  readonly customVariables?: readonly ServiceVariable[];
   readonly publicEndpoints?: readonly RuntimePublicEndpoint[];
 }
 
@@ -69,5 +70,7 @@ export interface InstalledServiceRepository {
   findByEnvironmentIdAndName(environmentId: string, name: string): Promise<InstalledService | null>;
   updateStatus(id: string, status: InstalledServiceStatus, runtime?: Readonly<Record<string, unknown>> | null): Promise<InstalledService | null>;
   updateConfiguration(id: string, configuration: Readonly<Record<string, unknown>>, status: InstalledServiceStatus, runtime?: Readonly<Record<string, unknown>> | null): Promise<InstalledService | null>;
+  saveVariables(id: string, variables: readonly ServiceVariable[]): Promise<InstalledService | null>;
+  updateVariables(id: string, variables: readonly ServiceVariable[], status: InstalledServiceStatus, runtime: Readonly<Record<string, unknown>> | null): Promise<InstalledService | null>;
   delete(id: string): Promise<boolean>;
 }

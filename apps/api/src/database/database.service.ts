@@ -152,6 +152,8 @@ export class DatabaseService implements OnModuleInit {
     await this.addColumnIfMissing('auth_sessions', 'ip_address', 'TEXT');
     await this.addColumnIfMissing('environments', 'description', 'TEXT');
     await this.addColumnIfMissing('installed_services', 'runtime_json', 'TEXT');
+    await this.addColumnIfMissing('installed_services', 'custom_variables_json', "TEXT NOT NULL DEFAULT '[]'");
+    await this.addColumnIfMissing('installed_services', 'saved_variables_json', 'TEXT');
   }
 
   private async addColumnIfMissing(table: string, column: string, definition: string): Promise<void> {

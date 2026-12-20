@@ -1,9 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { InstalledService, InstalledServiceRepository, InstalledServiceStatus } from '@kiban/core';
+import type { InstalledService, InstalledServiceRepository, InstalledServiceStatus, ServiceVariable } from '@kiban/core';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService, type SqliteRow } from '../../../database/database.service';
 
-interface InstalledServiceRow extends SqliteRow { readonly id: string; readonly environment_id: string; readonly service_id: string; readonly name: string; readonly status: string; readonly configuration_json: string; readonly runtime_json: string | null; readonly created_at: number; readonly updated_at: number; }
+interface InstalledServiceRow extends SqliteRow { readonly id: string; readonly environment_id: string; readonly service_id: string; readonly name: string; readonly status: string; readonly configuration_json: string; readonly custom_variables_json: string; readonly saved_variables_json: string | null; readonly runtime_json: string | null; readonly created_at: number; readonly updated_at: number; }
 
 @Injectable()
 export class SqliteInstalledServiceRepository implements InstalledServiceRepository {
@@ -57,6 +57,18 @@ export class SqliteInstalledServiceRepository implements InstalledServiceReposit
     return this.findById(id);
   }
 
+  /** Saves the desired variables without changing deployment state. */
+  public async saveVariables(id: string, variables: readonly ServiceVariable[]): Promise<InstalledService | null> {
+    await this.database.run('UPDATE installed_services SET saved_variables_json = ?, updated_at = ? WHERE id = ?', [JSON.stringify(variables), new Date(), id]);
+    return this.findById(id);
+  }
+
+  /** Persists applied variables and deployment metadata without changing catalog configuration. */
+  public async updateVariables(id: string, variables: readonly ServiceVariable[], status: InstalledServiceStatus, runtime: InstalledService['runtime']): Promise<InstalledService | null> {
+    await this.database.run('UPDATE installed_services SET custom_variables_json = ?, status = ?, runtime_json = ?, updated_at = ? WHERE id = ?', [JSON.stringify(variables), status, runtime ? JSON.stringify(runtime) : null, new Date(), id]);
+    return this.findById(id);
+  }
+
   /** Deletes an installed service record. */
   public async delete(id: string): Promise<boolean> {
     const existing = await this.findById(id);
@@ -66,6 +78,7 @@ export class SqliteInstalledServiceRepository implements InstalledServiceReposit
   }
 
   private toInstalledService(row: InstalledServiceRow): InstalledService {
-    return { id: row.id, environmentId: row.environment_id, serviceId: row.service_id, name: row.name, status: row.status as InstalledServiceStatus, configuration: JSON.parse(row.configuration_json) as Readonly<Record<string, unknown>>, runtime: row.runtime_json ? JSON.parse(row.runtime_json) as Readonly<Record<string, unknown>> : null, createdAt: new Date(row.created_at), updatedAt: new Date(row.updated_at) };
+    const pending = row.saved_variables_json === row.custom_variables_json ? null : row.saved_variables_json;
+    return { id: row.id, environmentId: row.environment_id, serviceId: row.service_id, name: row.name, status: row.status as InstalledServiceStatus, configuration: JSON.parse(row.configuration_json) as Readonly<Record<string, unknown>>, customVariables: JSON.parse(row.custom_variables_json) as readonly ServiceVariable[], ...(pending ? { pendingVariables: JSON.parse(pending) as readonly ServiceVariable[] } : {}), runtime: row.runtime_json ? JSON.parse(row.runtime_json) as Readonly<Record<string, unknown>> : null, createdAt: new Date(row.created_at), updatedAt: new Date(row.updated_at) };
   }
 }
