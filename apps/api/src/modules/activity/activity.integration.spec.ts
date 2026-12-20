@@ -71,6 +71,67 @@ async function install(projectId: string, environmentId: string) {
   return response.json<{ id: string }>();
 }
 
+describe('Installed service variables', () => {
+  const variable = { name: 'BASE_URL', value: 'https://example.test/$PATH\nsecond line', comment: 'Public URL', valueType: 'multiline' };
+
+  it('saves several edits without deployment, then applies the latest saved variables only once', async () => {
+    const project = await createProject();
+    const [development, staging] = project.environments;
+    if (!development || !staging) throw new Error('Expected default environments.');
+    const first = await install(project.id, development.id);
+    const second = await install(project.id, staging.id);
+    const url = `/api/services/${first.id}/variables`;
+    const empty = { serviceName: 'Redis', variables: [], pending: false };
+    const variables = [variable, { name: 'TITLE', value: 'Demo', comment: '', valueType: 'single-line' }];
+    expect((await app.inject({ method: 'GET', url, headers })).json()).toEqual(empty);
+    for (const list of [[variable], variables]) {
+      const response = await app.inject({ method: 'PATCH', url, headers, payload: { variables: list } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ serviceName: 'Redis', variables: list, pending: true });
+    }
+    expect(runtime.redeploy).not.toHaveBeenCalled();
+    expect((await app.inject({ method: 'GET', url, headers })).json()).toEqual({ serviceName: 'Redis', variables, pending: true });
+    expect((await app.inject({ method: 'GET', url: `/api/services/${second.id}/variables`, headers })).json()).toEqual(empty);
+    expect((await app.inject({ method: 'POST', url: `${url}/apply`, headers })).json()).toEqual({ serviceName: 'Redis', variables, pending: false });
+    expect(runtime.redeploy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: first.id }), expect.objectContaining({ variables: { PASSWORD: 'must-not-leak' }, customVariables: variables }));
+    expect((await app.inject({ method: 'POST', url: `${url}/apply`, headers })).statusCode).toBe(400);
+    expect(runtime.redeploy).toHaveBeenCalledOnce();
+    expect((await app.inject({ method: 'PATCH', url, headers, payload: { variables: [] } })).json()).toEqual({ ...empty, pending: true });
+    expect((await app.inject({ method: 'PATCH', url: `/api/services/${first.id}/recreate`, headers })).statusCode).toBe(200);
+    expect(runtime.redeploy).toHaveBeenLastCalledWith(expect.objectContaining({ id: first.id }), expect.objectContaining({ customVariables: variables }));
+    expect((await app.inject({ method: 'POST', url: `${url}/apply`, headers })).json()).toEqual(empty);
+  });
+
+  it('rejects unauthorized, missing, duplicate, reserved and invalid variables before deployment', async () => {
+    const project = await createProject();
+    const [environment] = project.environments;
+    if (!environment) throw new Error('Expected a default environment.');
+    const service = await install(project.id, environment.id);
+    const url = `/api/services/${service.id}/variables`;
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'PATCH', url: '/api/services/missing/variables', headers, payload: { variables: [] } })).statusCode).toBe(404);
+    for (const variables of [
+      [variable, variable], [{ ...variable, name: 'PASSWORD' }], [{ ...variable, name: 'SERVICE_URL_REDIS' }],
+      [{ ...variable, name: 'BAD NAME' }], [{ ...variable, valueType: 'single-line' }], [{ ...variable, value: 'a\0b' }]
+    ]) {
+      expect((await app.inject({ method: 'PATCH', url, headers, payload: { variables } })).statusCode).toBe(400);
+    }
+    expect(runtime.redeploy).not.toHaveBeenCalled();
+  });
+
+  it('does not report variables as applied when the deployment fails', async () => {
+    const project = await createProject();
+    const [environment] = project.environments;
+    if (!environment) throw new Error('Expected a default environment.');
+    const service = await install(project.id, environment.id);
+    const url = `/api/services/${service.id}/variables`;
+    vi.mocked(runtime.redeploy).mockResolvedValueOnce({ status: 'failed' });
+    expect((await app.inject({ method: 'PATCH', url, headers, payload: { variables: [variable] } })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'POST', url: `${url}/apply`, headers })).statusCode).toBe(503);
+    expect((await app.inject({ method: 'GET', url, headers })).json()).toEqual({ serviceName: 'Redis', variables: [variable], pending: true });
+  });
+});
+
 describe('Real recent activity', () => {
   it('records project, environment and service actions once, with snapshots surviving deletion', async () => {
     const project = await createProject();
