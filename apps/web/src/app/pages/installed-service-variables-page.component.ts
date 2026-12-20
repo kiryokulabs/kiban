@@ -1,25 +1,27 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { applyEach, form, FormField, FormRoot, maxLength, pattern, required, validate } from '@angular/forms/signals';
+import { applyEach, form, FormField, FormRoot, maxLength, pattern, required, validate, type FieldTree } from '@angular/forms/signals';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import type { ServiceVariable, ServiceVariables } from '../installed-services/installed-services.models';
+import { formatVariablesText, parseVariablesText } from '../installed-services/service-variables-text';
 import { InstalledServicesService } from '../installed-services/installed-services.service';
 import { IconsComponent } from '../shared/icons.component';
+import { ModalComponent } from '../shared/modal.component';
 import { SkeletonComponent } from '../shared/skeleton.component';
 
 @Component({
   selector: 'kiban-installed-service-variables-page',
   standalone: true,
-  imports: [FormRoot, FormField, RouterLink, IconsComponent, SkeletonComponent],
+  imports: [FormRoot, FormField, RouterLink, IconsComponent, ModalComponent, SkeletonComponent],
   template: `
     <div class="min-w-0 space-y-6">
       <div>
         <a [routerLink]="['/services', serviceId]" class="btn-ghost btn gap-1.5">
           <kiban-icon name="arrow-left" [size]="14" /> {{ saved()?.serviceName ?? 'Service' }}
         </a>
-        <h1 class="mt-3 text-xl font-semibold kb-text">Environment variables for {{ saved()?.serviceName }}</h1>
+        <h1 class="mt-3 text-xl font-semibold kb-text">Environment variables for {{ saved()?.serviceName }} </h1>
         <p class="mt-1 text-sm c-muted">These variables belong to this service only.</p>
       </div>
 
@@ -37,7 +39,10 @@ import { SkeletonComponent } from '../shared/skeleton.component';
         <form class="card space-y-4 p-4" [formRoot]="variableForm">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 class="text-sm font-semibold kb-text">Custom variables</h2>
-            <button type="button" class="btn-primary btn gap-1.5" [disabled]="!!action() || variables().length >= 100" (click)="addVariable()"><kiban-icon name="plus" [size]="14" /> Add variable</button>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" class="btn-secondary btn gap-1.5" [disabled]="!!action()" (click)="openTextEditor()"><kiban-icon name="edit" [size]="14" /> Edit as text</button>
+              <button type="button" class="btn-primary btn gap-1.5" [disabled]="!!action() || variables().length >= 100" (click)="addVariable()"><kiban-icon name="plus" [size]="14" /> Add variable</button>
+            </div>
           </div>
 
           @for (variable of variableForm; track variable; let i = $index) {
@@ -65,17 +70,29 @@ import { SkeletonComponent } from '../shared/skeleton.component';
                 </label>
               </div>
               <div>
-                <label class="block text-xs c-muted">
-                  Value
+                @let isVisible = visibleValues().has(variable.value);
+                @let hasValueError = variable.value().touched() && variable.value().invalid();
+                <label class="block text-xs c-muted" [for]="'variable-value-' + i">Value</label>
+                <div class="mt-1 flex items-start gap-2">
                   @if (variable.valueType().value() === 'multiline') {
-                    <textarea class="input mt-1 block w-full font-mono" rows="3" [formField]="variable.value"
-                      [attr.aria-describedby]="variable.value().touched() && variable.value().invalid() ? 'value-errors-' + i : null"></textarea>
+                    @if (isVisible) {
+                      <textarea class="input block min-w-0 flex-1 font-mono" rows="3" [formField]="variable.value" [id]="'variable-value-' + i"
+                        [attr.aria-describedby]="hasValueError ? 'value-errors-' + i : null"></textarea>
+                    } @else {
+                      <input type="password" class="input block min-w-0 flex-1 font-mono" [id]="'variable-value-' + i"
+                        [value]="variable.value().value() ? '********' : ''" placeholder="Show value to edit" readonly
+                        [attr.aria-describedby]="hasValueError ? 'value-errors-' + i : null" />
+                    }
                   } @else {
-                    <input class="input mt-1 block w-full font-mono" [formField]="variable.value"
-                      [attr.aria-describedby]="variable.value().touched() && variable.value().invalid() ? 'value-errors-' + i : null" />
+                    <input [type]="isVisible ? 'text' : 'password'" autocomplete="off" class="input block min-w-0 flex-1 font-mono"
+                      [formField]="variable.value" [id]="'variable-value-' + i" [attr.aria-describedby]="hasValueError ? 'value-errors-' + i : null" />
                   }
-                </label>
-                @if (variable.value().touched() && variable.value().invalid()) {
+                  <button type="button" class="btn-icon shrink-0" [attr.aria-label]="isVisible ? 'Hide value' : 'Show value'"
+                    [attr.aria-controls]="'variable-value-' + i" [title]="isVisible ? 'Hide value' : 'Show value'" (click)="toggleValueVisibility(variable.value)">
+                    <kiban-icon [name]="isVisible ? 'eye-off' : 'eye'" [size]="15" />
+                  </button>
+                </div>
+                @if (hasValueError) {
                   <div class="mt-1 text-xs text-red-500" [id]="'value-errors-' + i">
                     @for (error of variable.value().errors(); track error.kind) { <p>{{ error.message }}</p> }
                   </div>
@@ -122,6 +139,27 @@ import { SkeletonComponent } from '../shared/skeleton.component';
       } @else {
         <button type="button" class="btn-secondary btn" (click)="load()">Try again</button>
       }
+      @if (textEditorOpen()) {
+        <kiban-modal title="Edit as text" [wide]="true" (close)="textEditorOpen.set(false)">
+          <div class="space-y-3">
+            <label class="block text-xs c-muted">
+              Environment variables (NAME=VALUE)
+              <textarea class="input mt-1 block w-full font-mono" rows="10" spellcheck="false" [formField]="textForm"></textarea>
+            </label>
+            @if (textSubmitted() && textPreview()?.error; as message) {
+              <p role="alert" class="text-sm text-red-500">{{ message }}</p>
+            }
+            <p class="text-xs c-muted">This replaces the entire list in the form. It does not save or redeploy the service.</p>
+            @if (removedCount(); as count) {
+              <p role="status" class="text-sm text-yellow-500">{{ count }} existing {{ count === 1 ? 'variable' : 'variables' }} will be removed from the form.</p>
+            }
+            <div class="flex justify-end gap-2">
+              <button type="button" class="btn-secondary btn" (click)="textEditorOpen.set(false)">Cancel</button>
+              <button type="button" class="btn-primary btn" (click)="applyTextChanges()">Apply</button>
+            </div>
+          </div>
+        </kiban-modal>
+      }
     </div>
   `
 })
@@ -131,6 +169,7 @@ export class InstalledServiceVariablesPageComponent {
   protected readonly serviceId = inject(ActivatedRoute).snapshot.paramMap.get('id') ?? '';
   protected readonly saved = signal<ServiceVariables | null>(null);
   protected readonly variables = signal<ServiceVariable[]>([]);
+  protected readonly visibleValues = signal<ReadonlySet<FieldTree<string>>>(new Set());
   protected readonly variableForm = form(this.variables, (rows) => {
     applyEach(rows, (row) => {
       required(row.name, { message: 'Enter a variable name.' });
@@ -154,6 +193,18 @@ export class InstalledServiceVariablesPageComponent {
   protected readonly notice = signal('');
   protected readonly dirty = computed(() => JSON.stringify(this.variables()) !== JSON.stringify(this.saved()?.variables));
 
+  protected readonly textEditorOpen = signal(false);
+  protected readonly textDraft = signal('');
+  protected readonly textForm = form(this.textDraft);
+  protected readonly textSubmitted = signal(false);
+  protected readonly textPreview = computed(() => this.textEditorOpen() ? parseVariablesText(this.textDraft(), this.variables()) : null);
+  protected readonly removedCount = computed(() => {
+    const preview = this.textPreview()?.variables;
+    if (!preview) return 0;
+    const names = new Set(preview.map(({ name }) => name));
+    return this.variables().filter(({ name }) => name && !names.has(name)).length;
+  });
+
   public constructor() { this.load(); }
 
   protected load(): void {
@@ -162,6 +213,7 @@ export class InstalledServiceVariablesPageComponent {
     this.services.variables(this.serviceId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (result) => {
         this.saved.set(result);
+        this.visibleValues.set(new Set());
         this.variableForm().reset(result.variables.map((variable) => ({ ...variable })));
         this.loading.set(false);
       },
@@ -178,8 +230,34 @@ export class InstalledServiceVariablesPageComponent {
   }
 
   protected removeVariable(index: number): void {
+    const field = this.variableForm[index]?.value;
+    if (field && this.visibleValues().has(field)) this.toggleValueVisibility(field);
     this.variables.update((rows) => rows.filter((_, i) => i !== index));
     this.notice.set('');
+  }
+
+  protected toggleValueVisibility(field: FieldTree<string>): void {
+    this.visibleValues.update((current) => {
+      const updated = new Set(current);
+      if (!updated.delete(field)) updated.add(field);
+      return updated;
+    });
+  }
+
+  protected openTextEditor(): void {
+    this.textSubmitted.set(false);
+    this.textForm().reset(formatVariablesText(this.variables()));
+    this.textEditorOpen.set(true);
+  }
+
+  protected applyTextChanges(): void {
+    this.textSubmitted.set(true);
+    const preview = this.textPreview()?.variables;
+    if (!preview) return;
+    this.visibleValues.set(new Set());
+    this.variableForm().reset(preview);
+    this.notice.set('');
+    this.textEditorOpen.set(false);
   }
 
   protected async submit(action: 'save' | 'apply'): Promise<void> {
@@ -195,6 +273,7 @@ export class InstalledServiceVariablesPageComponent {
       const result = await firstValueFrom(request.pipe(takeUntilDestroyed(this.destroyRef)), { defaultValue: null });
       if (!result) return;
       this.saved.set(result);
+      this.visibleValues.set(new Set());
       this.variableForm().reset(result.variables.map((variable) => ({ ...variable })));
       if (!result.pending) this.notice.set(action === 'save' ? 'Variables saved.' : 'Variables applied.');
     } catch (error: unknown) {

@@ -12,14 +12,29 @@ import { InstalledServicesService } from '../installed-services/installed-servic
 import { InstalledServiceVariablesPageComponent } from './installed-service-variables-page.component';
 
 vi.mock('../shared/icons.component', () => ({ IconsComponent: class {} }));
+vi.mock('../shared/modal.component', () => ({ ModalComponent: class {} }));
 
 class TestVariablesPage extends InstalledServiceVariablesPageComponent {
   public get rows() { return this.variables(); }
   public get failed() { return this.error(); }
+  public openText(): void { this.openTextEditor(); }
+  public get text() { return this.textEditorOpen() ? this.textDraft() : null; }
+  public pasteText(value: string) { this.textDraft.set(value); }
+  public get textError() { return this.textPreview()?.error; }
+  public get removalCount() { return this.removedCount(); }
+  public applyText(): void { this.applyTextChanges(); }
   public add(): void { this.addVariable(); }
   public fill(name: string = row.name, value: string = row.value): void {
     this.variableForm[0]?.name().value.set(name);
     this.variableForm[0]?.value().value.set(value);
+  }
+  public valueVisible(index: number): boolean {
+    const field = this.variableForm[index]?.value;
+    return field ? this.visibleValues().has(field) : false;
+  }
+  public toggleVisibility(index: number): void {
+    const field = this.variableForm[index]?.value;
+    if (field) this.toggleValueVisibility(field);
   }
   public get nameErrors() { return this.variableForm[0]?.name().errors().map((error) => error.kind); }
   public get valueTouched() { return this.variableForm[0]?.value().touched(); }
@@ -62,6 +77,42 @@ describe('Installed service variables page', () => {
     expect(source).toMatch(/@if \(loading\(\)\) \{[^}]*<kiban-skeleton\b/);
   });
 
+  it('opens the current form draft and replaces it on Apply without saving or redeploying', () => {
+    const { api, page } = createPage({ ...saved, variables: [row] });
+    page.fill(row.name, 'edited in the form');
+    page.openText();
+    expect(page.text).toBe('BASE_URL=edited in the form');
+    page.pasteText('# A note\nTITLE=Example');
+    expect(page.removalCount).toBe(1);
+    page.applyText();
+    expect(page.text).toBeNull();
+    expect(page.rows).toMatchObject([{ name: 'TITLE', value: 'Example', comment: 'A note', valueType: 'single-line' }]);
+    expect(api.saveVariables).not.toHaveBeenCalled();
+    expect(api.applyVariables).not.toHaveBeenCalled();
+  });
+
+  it('allows clearing the complete list without saving or redeploying', () => {
+    const { api, page } = createPage(saved);
+    page.openText();
+    page.pasteText('');
+    expect(page.removalCount).toBe(1);
+    page.applyText();
+    expect(page.rows).toEqual([]);
+    expect(page.text).toBeNull();
+    expect(api.saveVariables).not.toHaveBeenCalled();
+    expect(api.applyVariables).not.toHaveBeenCalled();
+  });
+
+  it('keeps the editor open for invalid text and leaves the form unchanged', () => {
+    const { page } = createPage(saved);
+    page.openText();
+    page.pasteText('not a variable');
+    page.applyText();
+    expect(page.text).toBe('not a variable');
+    expect(page.textError).toContain('Line 1:');
+    expect(page.rows).toMatchObject([row]);
+  });
+
   it('blocks saving required or invalid names with Angular validators', async () => {
     const { api, page } = createPage();
     page.add();
@@ -71,6 +122,29 @@ describe('Installed service variables page', () => {
     expect(page.nameErrors).toContain('pattern');
     await page.save();
     expect(api.saveVariables).not.toHaveBeenCalled();
+  });
+
+  it('hides all values initially and toggles each row without changing its value', () => {
+    const multiline = { name: 'MESSAGE', value: 'one\ntwo', comment: '', valueType: 'multiline' as const };
+    const { api, page } = createPage({ ...saved, variables: [row, multiline] });
+    expect([page.valueVisible(0), page.valueVisible(1)]).toEqual([false, false]);
+    page.toggleVisibility(0);
+    expect([page.valueVisible(0), page.valueVisible(1)]).toEqual([true, false]);
+    page.toggleVisibility(1);
+    page.toggleVisibility(0);
+    expect([page.valueVisible(0), page.valueVisible(1)]).toEqual([false, true]);
+    page.remove();
+    expect(page.valueVisible(0)).toBe(true);
+    expect(page.rows).toMatchObject([multiline]);
+    expect(api.saveVariables).not.toHaveBeenCalled();
+  });
+
+  it('starts imported rows hidden even if previous values were visible', () => {
+    const { page } = createPage(saved);
+    page.toggleVisibility(0);
+    page.openText();
+    page.applyText();
+    expect(page.valueVisible(0)).toBe(false);
   });
 
   it('uses the same spacing below Name and Value for validation messages', () => {
