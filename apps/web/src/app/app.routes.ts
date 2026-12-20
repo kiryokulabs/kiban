@@ -25,6 +25,7 @@ export const routes: Routes = [
   { path: 'profile', component: ProfilePageComponent, title: 'Profile · Kiban' },
   { path: 'catalog', component: CatalogPageComponent, title: 'Catalog · Kiban' },
   { path: 'installed', component: InstalledPageComponent, title: 'Installed · Kiban' },
+  { path: 'services/:id/variables', loadComponent: () => import('./pages/installed-service-variables-page.component').then(m => m.InstalledServiceVariablesPageComponent), title: 'Variables · Kiban' },
   { path: 'services/:id', component: InstalledServiceDetailsPageComponent, title: 'Service · Kiban' },
   { path: 'monitoring', component: MonitoringPageComponent, title: 'Monitoring · Kiban' },
   { path: 'users', component: UsersPageComponent, title: 'Users · Kiban' },
