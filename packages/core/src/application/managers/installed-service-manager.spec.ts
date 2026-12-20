@@ -92,6 +92,22 @@ class MemoryInstalledServiceRepository implements InstalledServiceRepository {
   public async findByEnvironmentIdAndName(environmentId: string, name: string): Promise<InstalledService | null> { return [...this.services.values()].find((service) => service.environmentId === environmentId && service.name === name) ?? null; }
   public async updateStatus(id: string, status: InstalledService['status'], runtime?: Readonly<Record<string, unknown>> | null): Promise<InstalledService | null> { const service = this.services.get(id); if (!service) return null; const updated = { ...service, status, runtime: runtime === undefined ? service.runtime : runtime, updatedAt: now }; this.services.set(id, updated); return updated; }
   public async updateConfiguration(id: string, configuration: Readonly<Record<string, unknown>>, status: InstalledService['status'], runtime?: Readonly<Record<string, unknown>> | null): Promise<InstalledService | null> { const service = this.services.get(id); if (!service) return null; const updated = { ...service, configuration, status, runtime: runtime === undefined ? service.runtime : runtime, updatedAt: now }; this.services.set(id, updated); return updated; }
+  public async saveVariables(id: string, pendingVariables: NonNullable<InstalledService['pendingVariables']>): Promise<InstalledService | null> {
+    const service = this.services.get(id);
+    if (!service) return null;
+    const updated = { ...service, pendingVariables };
+    this.services.set(id, updated);
+    return updated;
+  }
+
+  public async updateVariables(id: string, customVariables: NonNullable<InstalledService['customVariables']>, status: InstalledService['status'], runtime: InstalledService['runtime']): Promise<InstalledService | null> {
+    const service = this.services.get(id);
+    if (!service) return null;
+    const { pendingVariables, ...current } = service;
+    const updated = { ...current, customVariables, status, runtime, ...(pendingVariables && JSON.stringify(pendingVariables) !== JSON.stringify(customVariables) ? { pendingVariables } : {}) };
+    this.services.set(id, updated);
+    return updated;
+  }
   public async delete(id: string): Promise<boolean> { return this.services.delete(id); }
 }
 

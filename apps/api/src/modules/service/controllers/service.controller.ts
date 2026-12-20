@@ -1,6 +1,6 @@
 import type { AuthenticatedRequest } from '../../auth/interfaces/authenticated-request';
 import { Body, Req, Controller, Delete, Get, HttpCode, Param, Patch, Post } from '@nestjs/common';
-import type { InstalledServiceDto } from '../dto/service.dto';
+import type { InstalledServiceDto, ServiceVariablesDto } from '../dto/service.dto';
 import type { InstalledServiceDetailsDto } from '../dto/service-details.dto';
 import type { ServiceLogsDto, ServiceRuntimeDto } from '../dto/runtime.dto';
 import { ServiceService } from '../services/service.service';
@@ -32,6 +32,19 @@ export class ServiceController {
   /** Gets full management details for one installed service. */
   @Get('services/:id/details')
   public details(@Param('id') id: string): Promise<InstalledServiceDetailsDto> { return this.service.details(id); }
+
+  /** Gets the custom variables for one installed service. */
+  @Get('services/:id/variables')
+  public variables(@Param('id') id: string): Promise<ServiceVariablesDto> { return this.service.variables(id); }
+
+  /** Saves custom variables without redeploying. */
+  @Patch('services/:id/variables')
+  public saveVariables(@Param('id') id: string, @Body() body: unknown): Promise<ServiceVariablesDto> { return this.service.saveVariables(id, body); }
+
+  /** Redeploys the service with its saved variables. */
+  @Post('services/:id/variables/apply')
+  @HttpCode(200)
+  public applyVariables(@Param('id') id: string, @Req() request: AuthenticatedRequest): Promise<ServiceVariablesDto> { return this.service.applyVariables(id, request.user); }
 
   /** Saves and applies installed service configuration. */
   @Patch('services/:id/configuration')

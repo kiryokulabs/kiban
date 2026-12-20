@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable } from '@angular/core';
 import type { Observable } from 'rxjs';
-import type { InstallServiceRequest, InstalledService, InstalledServiceDetails } from './installed-services.models';
+import type { InstallServiceRequest, InstalledService, InstalledServiceDetails, ServiceVariable, ServiceVariables } from './installed-services.models';
 
 @Injectable({ providedIn: 'root' })
 export class InstalledServicesService {
@@ -26,6 +26,21 @@ export class InstalledServicesService {
   /** Gets management details for an installed service. */
   public details(id: string): Observable<InstalledServiceDetails> {
     return this.http.get<InstalledServiceDetails>(`${this.apiUrl}/services/${id}/details`, { withCredentials: true });
+  }
+
+  /** Loads the custom variables for this installed service. */
+  public variables(id: string): Observable<ServiceVariables> {
+    return this.http.get<ServiceVariables>(`${this.apiUrl}/services/${id}/variables`, { withCredentials: true });
+  }
+
+  /** Saves the custom variables without deploying the installed service. */
+  public saveVariables(id: string, variables: readonly ServiceVariable[]): Observable<ServiceVariables> {
+    return this.http.patch<ServiceVariables>(`${this.apiUrl}/services/${id}/variables`, { variables }, { withCredentials: true });
+  }
+
+  /** Redeploys the installed service with its saved variables. */
+  public applyVariables(id: string): Observable<ServiceVariables> {
+    return this.http.post<ServiceVariables>(`${this.apiUrl}/services/${id}/variables/apply`, {}, { withCredentials: true });
   }
 
   /** Fetches current logs for an installed service. */

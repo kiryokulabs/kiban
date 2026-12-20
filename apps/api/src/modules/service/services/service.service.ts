@@ -1,12 +1,12 @@
 import type { ActivityAction, PublicUser } from '@kiban/core';
 import { ActivityService } from '../../activity/activity.service';
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InstalledServiceManager, parseRuntimePublicEndpoints, ProjectNotFoundError, ProjectValidationError } from '@kiban/core';
 import type { InstalledService, RuntimeProvider, RuntimePublicEndpoint, ServiceDefinition } from '@kiban/core';
 import { CatalogService } from '../../catalog/services/catalog.service';
 import { SqliteEnvironmentRepository } from '../../project/repositories/sqlite-environment.repository';
 import { SqliteProjectRepository } from '../../project/repositories/sqlite-project.repository';
-import type { InstallServiceDto, InstalledServiceDto, InstalledServiceLocationDto } from '../dto/service.dto';
+import type { InstallServiceDto, InstalledServiceDto, InstalledServiceLocationDto, ServiceVariablesDto } from '../dto/service.dto';
 import type { ServiceLogsDto, ServiceRuntimeDto } from '../dto/runtime.dto';
 import type { InstalledServiceDetailsDto } from '../dto/service-details.dto';
 import { INSTALLED_SERVICE_MANAGER, RUNTIME_PROVIDER } from '../interfaces/service.constants';
@@ -72,6 +72,34 @@ export class ServiceService {
       const logs = this.runtime.getLogs ? await this.runtime.getLogs(current) : '';
       const location = await this.findLocation(installed.environmentId);
       return mapInstalledServiceDetails(current, definition, logs, location);
+    } catch (error: unknown) { this.mapError(error); }
+  }
+
+  /** Lists custom variables for a single installed service. */
+  public async variables(id: string): Promise<ServiceVariablesDto> {
+    try {
+      const service = await this.services.get(id);
+      return this.mapVariables(service);
+    } catch (error: unknown) { this.mapError(error); }
+  }
+
+  /** Saves custom variables without redeploying. */
+  public async saveVariables(id: string, payload: unknown): Promise<ServiceVariablesDto> {
+    if (!payload || typeof payload !== 'object' || Object.keys(payload).length !== 1 || !Object.hasOwn(payload, 'variables') || !('variables' in payload)) {
+      throw new BadRequestException('Invalid variables payload.');
+    }
+    try {
+      return this.mapVariables(await this.services.saveVariables(id, payload.variables));
+    } catch (error: unknown) { this.mapError(error); }
+  }
+
+  /** Applies the saved variables and records the successful deployment. */
+  public async applyVariables(id: string, actor: PublicUser): Promise<ServiceVariablesDto> {
+    try {
+      const service = await this.services.applyVariables(id);
+      if (service.status !== 'running') throw new ServiceUnavailableException('Could not apply variables. Check the service status and try again.');
+      await this.recordActivity(actor, 'service.redeployed', service);
+      return this.mapVariables(service);
     } catch (error: unknown) { this.mapError(error); }
   }
 
@@ -283,6 +311,10 @@ export class ServiceService {
     const configuration = record['configuration'];
     if (!configuration || typeof configuration !== 'object' || Array.isArray(configuration)) throw new BadRequestException('Invalid install payload.');
     return { serviceId: record['serviceId'], configuration: configuration as Readonly<Record<string, unknown>> };
+  }
+
+  private mapVariables(service: InstalledService): ServiceVariablesDto {
+    return { serviceName: service.name, variables: service.pendingVariables ?? service.customVariables ?? [], pending: service.pendingVariables !== undefined };
   }
 
   private mapError(error: unknown): never {

@@ -1,4 +1,4 @@
-import type { InstalledServiceStatus } from '@kiban/core';
+import type { InstalledServiceStatus, ServiceVariable } from '@kiban/core';
 
 export interface InstallServiceDto {
   readonly serviceId: string;
@@ -38,4 +38,11 @@ export interface InstalledServiceDto {
   readonly location?: InstalledServiceLocationDto;
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+/** Custom literal variables and the display name for their installed service. */
+export interface ServiceVariablesDto {
+  readonly serviceName: string;
+  readonly variables: readonly ServiceVariable[];
+  readonly pending: boolean;
 }

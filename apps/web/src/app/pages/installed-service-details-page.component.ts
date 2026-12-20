@@ -23,8 +23,13 @@ import { ToastService } from '../shared/toast.service';
     <div class="min-w-0 space-y-6">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div class="min-w-0">
-          <a routerLink="/installed" class="inline-flex items-center gap-1 text-xs c-muted hover:c-text transition-colors"><kiban-icon name="arrow-left" [size]="13" /> Installed services</a>
-          <div class="mt-3 flex min-w-0 items-start gap-3">
+          <div class="flex items-center gap-3 text-sm">
+            <a routerLink="/installed" class="btn-ghost btn gap-1.5"><kiban-icon name="arrow-left" [size]="14" /> Services</a>
+            @if (details()) {
+              <a [routerLink]="['/services', serviceId, 'variables']" class="btn-ghost btn gap-1.5"><kiban-icon name="list" [size]="14" /> Variables</a>
+            }
+          </div>
+          <div class="mt-5 flex min-w-0 items-start gap-3">
             <div class="grid h-12 w-12 shrink-0 place-items-center rounded-xl border kb-border bg-surface p-2">
               @if (details()?.overview?.icon; as icon) {
                 <kiban-svg-icon [svg]="icon" />
@@ -38,7 +43,9 @@ import { ToastService } from '../shared/toast.service';
             </div>
           </div>
         </div>
-        <button class="btn-secondary btn gap-1.5" type="button" (click)="load()"><kiban-icon name="refresh" [size]="14" /> Refresh</button>
+        <div class="flex flex-wrap items-center gap-2">
+          <button class="btn-secondary btn gap-1.5" type="button" (click)="load()"><kiban-icon name="refresh" [size]="14" /> Refresh</button>
+        </div>
       </div>
 
       @if (message()) { <div class="card-subtle px-4 py-3 text-sm c-muted">{{ message() }}</div> }
@@ -359,7 +366,7 @@ export class InstalledServiceDetailsPageComponent implements OnDestroy {
   private terminalOutputSequence = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly terminalSubscriptions = new Subscription();
-  private readonly serviceId: string;
+  protected readonly serviceId: string;
 
   public constructor() {
     this.serviceId = this.route.snapshot.paramMap.get('id') ?? '';

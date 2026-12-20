@@ -84,3 +84,18 @@ export interface InstalledServiceDetails {
   readonly errors: readonly RuntimeError[];
   readonly logs: ServiceLogsSection;
 }
+
+
+/** A non-sensitive environment variable stored for one installed service. */
+export interface ServiceVariable {
+  readonly name: string;
+  readonly value: string;
+  readonly comment: string;
+  readonly valueType: 'single-line' | 'multiline';
+}
+
+export interface ServiceVariables {
+  readonly serviceName: string;
+  readonly variables: readonly ServiceVariable[];
+  readonly pending: boolean;
+}
